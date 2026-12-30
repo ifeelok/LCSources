@@ -505,13 +505,19 @@ struct SourcesView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 60)
                     } else if filtered.isEmpty {
-                        ContentUnavailableView(
-                            "没有应用",
-                            systemImage: "tray",
-                            description: Text(state.apps.isEmpty
+                        VStack(spacing: 10) {
+                            Image(systemName: "tray")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                            Text("没有应用").font(.headline)
+                            Text(state.apps.isEmpty
                                 ? "先在 LiveContainer 里添加软件源，再下拉刷新。"
-                                : "换个关键词或源试试。"))
-                            .padding(.top, 40)
+                                : "换个关键词或源试试。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
                     } else {
                         LazyVStack(spacing: 12) {
                             ForEach(filtered) { item in
