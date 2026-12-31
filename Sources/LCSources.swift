@@ -535,7 +535,7 @@ final class CatalogState: ObservableObject {
     @Published var pluginUpdateURL: URL?
     @Published var updatingPlugin = false
 
-    func checkPluginUpdate(force: Bool = false) async {
+    func checkPluginUpdate(force: Bool = false, manual: Bool = false) async {
         let last = UserDefaults.standard.double(
             forKey: "LCSources.lastUpdateCheck")
         guard force || Date().timeIntervalSince1970 - last > 600
@@ -551,7 +551,7 @@ final class CatalogState: ObservableObject {
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         guard VersionCompare.compare(version, lcSourcesVersion)
                 == .orderedDescending else {
-            if force { message = "已是最新版 v\(lcSourcesVersion)" }
+            if manual { message = "已是最新版 v\(lcSourcesVersion)" }
             return
         }
         let assets = json["assets"] as? [[String: Any]] ?? []
@@ -621,7 +621,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.10"
+let lcSourcesVersion = "0.3.11"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -744,7 +744,7 @@ struct SourcesView: View {
             }
             .refreshable { await state.load() }
             .task { await state.loadIfStale() }
-            .onAppear { Task { await state.checkPluginUpdate(force: true) } }
+            .onAppear { Task { await state.checkPluginUpdate(force: true, manual: true) } }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
             }
