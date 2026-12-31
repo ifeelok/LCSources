@@ -744,7 +744,7 @@ struct SourcesView: View {
             }
             .refreshable { await state.load() }
             .task { await state.loadIfStale() }
-            .onAppear { Task { await state.checkPluginUpdate(force: true, manual: true) } }
+            .onAppear { Task { await state.checkPluginUpdate(force: true) } }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
             }
@@ -802,7 +802,7 @@ struct SourcesView: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
-                Task { await state.checkPluginUpdate(force: true) }
+                Task { await state.checkPluginUpdate(force: true, manual: true) }
             }
     }
 
