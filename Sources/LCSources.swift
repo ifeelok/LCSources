@@ -743,7 +743,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.19"
+let lcSourcesVersion = "0.3.20"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -904,19 +904,29 @@ struct SourcesView: View {
     }
 
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(title: "全部", selected: selectedSource == nil) {
-                    selectedSource = nil
-                }
-                ForEach(state.sourceNames, id: \.self) { name in
-                    chip(title: state.displayName(forSourceName: name),
-                         selected: selectedSource == name) {
-                        selectedSource = name
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(title: "全部", selected: selectedSource == nil) {
+                        selectedSource = nil
+                    }
+                    .id("__all__")
+                    ForEach(state.sourceNames, id: \.self) { name in
+                        chip(title: state.displayName(forSourceName: name),
+                             selected: selectedSource == name) {
+                            selectedSource = name
+                        }
+                        .id(name)
                     }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
+            .onChange(of: selectedSource) { _ in
+                withAnimation {
+                    proxy.scrollTo(selectedSource ?? "__all__",
+                                   anchor: .center)
+                }
+            }
         }
     }
 
