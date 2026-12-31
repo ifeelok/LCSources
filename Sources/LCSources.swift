@@ -458,7 +458,9 @@ final class CatalogState: ObservableObject {
         }.value
         cacheChecked = true
         guard let cached, !cached.isEmpty, apps.isEmpty else { return }
-        apps = cached
+        apps = cached.sorted {
+            ($0.app.latest.date ?? "") > ($1.app.latest.date ?? "")
+        }
         var seen: [String] = []
         for item in cached where !seen.contains(item.sourceName) {
             seen.append(item.sourceName)
@@ -545,7 +547,9 @@ final class CatalogState: ObservableObject {
         // Only replace what is on screen when the fetch produced
         // something; a total network failure keeps the cache.
         if !best.isEmpty {
-            apps = Array(best.values)
+            apps = Array(best.values).sorted {
+                ($0.app.latest.date ?? "") > ($1.app.latest.date ?? "")
+            }
             sourceNames = names
             saveCache()
         }
@@ -749,7 +753,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.23"
+let lcSourcesVersion = "0.3.24"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -763,7 +767,8 @@ struct SourcesView: View {
     @State private var sortByDate = true
     @State private var detail: CatalogApp?
     @State private var managingSources = false
-    @State private var visibleCount = 40
+    @State private var showChips = false
+    @State private var visibleCount = 12
 
     private var filtered: [CatalogApp] {
         var list = state.apps
@@ -779,11 +784,11 @@ struct SourcesView: View {
                         .localizedCaseInsensitiveContains(query)
             }
         }
+        // Default order is pre-sorted when data lands; only
+        // name sorting pays the sort cost, on demand.
+        if sortByDate { return list }
         return list.sorted {
-            if sortByDate {
-                return ($0.app.latest.date ?? "") > ($1.app.latest.date ?? "")
-            }
-            return $0.app.name.localizedStandardCompare($1.app.name)
+            $0.app.name.localizedStandardCompare($1.app.name)
                 == .orderedAscending
         }
     }
@@ -808,7 +813,11 @@ struct SourcesView: View {
                         .background(Color.accentColor.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 14))
                     }
-                    chips
+                    if showChips {
+                        chips
+                    } else {
+                        Color.clear.frame(height: 32)
+                    }
                     if (state.isLoading || !state.cacheChecked)
                         && state.apps.isEmpty {
                         ProgressView("正在拉取软件源…")
@@ -835,13 +844,13 @@ struct SourcesView: View {
                                     .onAppear {
                                         if item.id == filtered.prefix(visibleCount).last?.id,
                                            visibleCount < filtered.count {
-                                            visibleCount += 40
+                                            visibleCount += 24
                                         }
                                     }
                             }
                         }
-                        .onChange(of: query) { _ in visibleCount = 40 }
-                        .onChange(of: selectedSource) { _ in visibleCount = 40 }
+                        .onChange(of: query) { _ in visibleCount = 12 }
+                        .onChange(of: selectedSource) { _ in visibleCount = 12 }
                     }
                     footer
                 }
@@ -881,7 +890,10 @@ struct SourcesView: View {
                 }
             }
             .refreshable { await state.load() }
-            .task { await state.loadIfStale() }
+            .task {
+                await state.loadIfStale()
+                showChips = true
+            }
             .onAppear { Task { await state.checkPluginUpdate(force: true) } }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
