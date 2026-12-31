@@ -743,7 +743,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.20"
+let lcSourcesVersion = "0.3.21"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -1203,7 +1203,7 @@ struct DetailView: View {
     private func section(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            MarkdownView(text: text)
         }
     }
 }
@@ -1309,5 +1309,154 @@ struct ManageSourcesView: View {
             }
             .onAppear { state.refreshSourceURLs() }
         }
+    }
+}
+
+// MARK: - Lightweight Markdown rendering for release notes
+
+struct MarkdownView: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
+        }
+    }
+
+    private enum Block {
+        case heading(String, Int)
+        case paragraph(String)
+        case bullet(String)
+        case numbered(String, String)
+        case quote(String)
+        case code(String)
+        case divider
+    }
+
+    private var blocks: [Block] {
+        var result: [Block] = []
+        var paragraph: [String] = []
+        var codeLines: [String]?
+        func flush() {
+            if !paragraph.isEmpty {
+                result.append(.paragraph(paragraph.joined(separator: " ")))
+                paragraph = []
+            }
+        }
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                if let lines = codeLines {
+                    result.append(.code(lines.joined(separator: "\n")))
+                    codeLines = nil
+                } else {
+                    flush()
+                    codeLines = []
+                }
+                continue
+            }
+            if codeLines != nil {
+                codeLines?.append(rawLine)
+                continue
+            }
+            if line.isEmpty { flush(); continue }
+            if line == "---" || line == "***" || line == "___" {
+                flush(); result.append(.divider); continue
+            }
+            if line.hasPrefix("#") {
+                flush()
+                let level = line.prefix(while: { $0 == "#" }).count
+                let title = line.dropFirst(level)
+                    .trimmingCharacters(in: .whitespaces)
+                result.append(.heading(title, min(level, 3)))
+                continue
+            }
+            if line.hasPrefix("> ") || line == ">" {
+                flush()
+                result.append(.quote(String(line.dropFirst(1))
+                    .trimmingCharacters(in: .whitespaces)))
+                continue
+            }
+            if line.hasPrefix("- ") || line.hasPrefix("* ")
+                || line.hasPrefix("+ ") {
+                flush()
+                result.append(.bullet(String(line.dropFirst(2))))
+                continue
+            }
+            if let dot = line.firstIndex(of: "."),
+               line[..<dot].allSatisfy(\.isNumber),
+               !line[..<dot].isEmpty,
+               line[line.index(after: dot)...].hasPrefix(" ") {
+                flush()
+                result.append(.numbered(
+                    String(line[..<dot]),
+                    String(line[line.index(dot, offsetBy: 2)...])))
+                continue
+            }
+            // Table rows and anything else: plain paragraph text.
+            paragraph.append(line)
+        }
+        if let lines = codeLines {
+            result.append(.code(lines.joined(separator: "\n")))
+        }
+        flush()
+        return result
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: Block) -> some View {
+        switch block {
+        case .heading(let title, let level):
+            inline(title)
+                .font(level == 1 ? .title3.weight(.bold)
+                      : level == 2 ? .headline
+                      : .subheadline.weight(.semibold))
+                .padding(.top, 4)
+        case .paragraph(let body):
+            inline(body).font(.subheadline).foregroundStyle(.secondary)
+        case .bullet(let body):
+            HStack(alignment: .top, spacing: 8) {
+                Text("•").foregroundStyle(.secondary)
+                inline(body).font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        case .numbered(let number, let body):
+            HStack(alignment: .top, spacing: 8) {
+                Text("\(number).").foregroundStyle(.secondary)
+                inline(body).font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        case .quote(let body):
+            HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.secondary.opacity(0.4))
+                    .frame(width: 3)
+                inline(body).font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        case .code(let body):
+            Text(body)
+                .font(.system(.caption, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.secondary.opacity(0.1),
+                            in: RoundedRectangle(cornerRadius: 8))
+        case .divider:
+            Divider()
+        }
+    }
+
+    /// Inline formatting (bold, italic, links, code) via the
+    /// system Markdown parser; falls back to plain text.
+    private func inline(_ string: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: string,
+            options: .init(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return Text(attributed)
+        }
+        return Text(string)
     }
 }
