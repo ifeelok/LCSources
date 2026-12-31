@@ -118,5 +118,17 @@ static void LCSourcesStartOverlay(void) {
             }
         }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+        // Prewarm the SwiftUI overlay while idle so the first tap
+        // on the Sources tab does not pay hosting-controller and
+        // view-tree construction cost.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (!LCSourcesOverlayVC) {
+                LCSourcesOverlayVC = LCSourcesTabViewController();
+                [LCSourcesOverlayVC loadViewIfNeeded];
+                [LCSourcesOverlayVC.view layoutIfNeeded];
+            }
+        });
     });
 }

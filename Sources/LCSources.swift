@@ -382,12 +382,17 @@ final class CatalogState: ObservableObject {
     }
 
     /// Show the last fetched catalog instantly, then refresh.
-    func loadCacheIfNeeded() {
-        guard apps.isEmpty,
-              let data = try? Data(contentsOf: cacheURL),
-              let cached = try? JSONDecoder().decode(
-                [CatalogApp].self, from: data),
-              !cached.isEmpty else { return }
+    /// Decoding happens off the main thread so tapping the tab
+    /// never blocks on it.
+    func loadCacheIfNeeded() async {
+        guard apps.isEmpty else { return }
+        let url = cacheURL
+        let cached = await Task.detached(priority: .userInitiated) {
+            (try? Data(contentsOf: url)).flatMap {
+                try? JSONDecoder().decode([CatalogApp].self, from: $0)
+            }
+        }.value
+        guard let cached, !cached.isEmpty, apps.isEmpty else { return }
         apps = cached
         sourceNames = Array(Set(cached.map { $0.sourceName })).sorted()
     }
@@ -399,7 +404,9 @@ final class CatalogState: ObservableObject {
     }
 
     func loadIfStale() async {
-        loadCacheIfNeeded()
+        await loadCacheIfNeeded()
+        // Let the tab transition finish before hitting the network.
+        try? await Task.sleep(nanoseconds: 600_000_000)
         if let lastLoad, Date().timeIntervalSince(lastLoad) < 30 * 60,
            !apps.isEmpty { return }
         await load()
