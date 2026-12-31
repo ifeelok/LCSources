@@ -158,24 +158,6 @@ static void LCSourcesHookTabClass(Class cls) {
             (void *)method_getImplementation(m2);
         method_setImplementation(m2, (IMP)LCSourcesSetVCsAnim);
     }
-    if (!LCSourcesOrigSetSelectedVC) {
-        Method m3 = class_getInstanceMethod(
-            cls, @selector(setSelectedViewController:));
-        if (m3) {
-            LCSourcesOrigSetSelectedVC =
-                (void *)method_getImplementation(m3);
-            method_setImplementation(m3, (IMP)LCSourcesSetSelectedVC);
-        }
-    }
-    if (!LCSourcesOrigSetSelectedIndex) {
-        Method m4 = class_getInstanceMethod(
-            cls, @selector(setSelectedIndex:));
-        if (m4) {
-            LCSourcesOrigSetSelectedIndex =
-                (void *)method_getImplementation(m4);
-            method_setImplementation(m4, (IMP)LCSourcesSetSelectedIndex);
-        }
-    }
 }
 
 static void LCSourcesScan(UIViewController *vc);
