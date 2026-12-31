@@ -213,46 +213,72 @@ static void LCSourcesHideCover(void) {
     if (!LCSourcesCoverWindow) return;
     UIWindow *window = LCSourcesCoverWindow;
     LCSourcesCoverWindow = nil;
-    [UIView animateWithDuration:0.25 animations:^{
+    [UIView animateWithDuration:0.15 animations:^{
         window.alpha = 0;
     } completion:^(BOOL done) {
         window.hidden = YES;
     }];
 }
-static void LCSourcesShowCover(UIWindowScene *scene) {
+static void LCSourcesShowCover(UIWindowScene *scene, CGFloat bottomLimit) {
     if (LCSourcesCoverShown || LCSourcesCoverWindow || !scene) return;
     LCSourcesCoverShown = YES;
     UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
-    window.frame = scene.coordinateSpace.bounds;
+    CGRect bounds = scene.coordinateSpace.bounds;
+    if (bottomLimit > 0 && bottomLimit < bounds.size.height) {
+        bounds.size.height = bottomLimit;
+    }
+    window.frame = bounds;
     window.windowLevel = UIWindowLevelAlert - 1;
     window.backgroundColor = UIColor.systemGroupedBackgroundColor;
     window.userInteractionEnabled = NO;
+    // Skeleton mimicking the real page: title, search pill,
+    // filter chips, app cards.
     UILabel *label = [[UILabel alloc] init];
     label.text = @"源";
-    label.font = [UIFont boldSystemFontOfSize:28];
+    label.font = [UIFont boldSystemFontOfSize:34];
     label.textColor = UIColor.labelColor;
-    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.frame = CGRectMake(20, 56, 120, 42);
     [window addSubview:label];
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
-        initWithActivityIndicatorStyle:
-            UIActivityIndicatorViewStyleMedium];
-    spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    [spinner startAnimating];
-    [window addSubview:spinner];
-    [NSLayoutConstraint activateConstraints:@[
-        [label.topAnchor constraintEqualToAnchor:
-            window.safeAreaLayoutGuide.topAnchor constant:16],
-        [label.leadingAnchor constraintEqualToAnchor:
-            window.leadingAnchor constant:20],
-        [spinner.centerXAnchor constraintEqualToAnchor:
-            window.centerXAnchor],
-        [spinner.centerYAnchor constraintEqualToAnchor:
-            window.centerYAnchor],
-    ]];
+    UIView *search = [[UIView alloc] initWithFrame:
+        CGRectMake(16, 108, bounds.size.width - 32, 36)];
+    search.backgroundColor = [UIColor secondarySystemFillColor];
+    search.layer.cornerRadius = 10;
+    [window addSubview:search];
+    CGFloat chipX = 16;
+    for (NSNumber *w in @[@52, @76, @64, @88, @60]) {
+        UIView *chip = [[UIView alloc] initWithFrame:
+            CGRectMake(chipX, 160, w.doubleValue, 30)];
+        chip.backgroundColor = [UIColor secondarySystemFillColor];
+        chip.layer.cornerRadius = 15;
+        [window addSubview:chip];
+        chipX += w.doubleValue + 8;
+    }
+    CGFloat cardY = 206;
+    while (cardY + 84 < bounds.size.height) {
+        UIView *card = [[UIView alloc] initWithFrame:
+            CGRectMake(16, cardY, bounds.size.width - 32, 84)];
+        card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        card.layer.cornerRadius = 16;
+        [window addSubview:card];
+        UIView *icon = [[UIView alloc] initWithFrame:
+            CGRectMake(14, 14, 56, 56)];
+        icon.backgroundColor = [UIColor secondarySystemFillColor];
+        icon.layer.cornerRadius = 14;
+        [card addSubview:icon];
+        for (int i = 0; i < 2; i++) {
+            UIView *line = [[UIView alloc] initWithFrame:
+                CGRectMake(84, 20 + i * 24,
+                           card.bounds.size.width - 180 - i * 60, 14)];
+            line.backgroundColor = [UIColor secondarySystemFillColor];
+            line.layer.cornerRadius = 7;
+            [card addSubview:line];
+        }
+        cardY += 96;
+    }
     window.hidden = NO;
     LCSourcesCoverWindow = window;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                 (int64_t)(1.2 * NSEC_PER_SEC)),
+                                 (int64_t)(0.8 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         LCSourcesHideCover();
     });
@@ -279,7 +305,8 @@ static void LCSourcesShowCover(UIWindowScene *scene) {
     if (![title isEqualToString:@"源"] &&
         ![title isEqualToString:@"Sources"] &&
         ![title isEqualToString:@"Source"]) return;
-    LCSourcesShowCover(bar.window.windowScene);
+    LCSourcesShowCover(bar.window.windowScene,
+                       [bar convertPoint:CGPointZero toView:nil].y);
 }
 @end
 static LCSourcesCoverTarget *LCSourcesCoverShared = nil;
@@ -331,13 +358,7 @@ static void LCSourcesScan(UIViewController *vc) {
             } else {
                 [selected.view bringSubviewToFront:LCSourcesOverlayVC.view];
             }
-            if (LCSourcesCoverWindow) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                             (int64_t)(0.3 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    LCSourcesHideCover();
-                });
-            }
+            LCSourcesHideCover();
         } else if (LCSourcesOverlayVC &&
                    LCSourcesOverlayVC.parentViewController != nil &&
                    LCSourcesOverlayVC.parentViewController != selected) {
