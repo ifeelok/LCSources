@@ -763,7 +763,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.25"
+let lcSourcesVersion = "0.4.0"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -1363,6 +1363,7 @@ struct MarkdownView: View {
         case quote(String)
         case code(String)
         case divider
+        case image(URL)
     }
 
     private var blocks: [Block] {
@@ -1392,6 +1393,13 @@ struct MarkdownView: View {
                 continue
             }
             if line.isEmpty { flush(); continue }
+            if line.hasPrefix("!["),
+               let open = line.range(of: "]("),
+               line.hasSuffix(")"),
+               let url = URL(string: String(
+                   line[open.upperBound..<line.index(before: line.endIndex)])) {
+                flush(); result.append(.image(url)); continue
+            }
             if line == "---" || line == "***" || line == "___" {
                 flush(); result.append(.divider); continue
             }
@@ -1475,6 +1483,17 @@ struct MarkdownView: View {
                             in: RoundedRectangle(cornerRadius: 8))
         case .divider:
             Divider()
+        case .image(let url):
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.secondary.opacity(0.1))
+                    .frame(height: 160)
+                    .overlay(ProgressView())
+            }
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
 
