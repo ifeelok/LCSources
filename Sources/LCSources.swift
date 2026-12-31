@@ -632,7 +632,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.15"
+let lcSourcesVersion = "0.3.16"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
