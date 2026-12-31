@@ -469,7 +469,17 @@ final class CatalogState: ObservableObject {
     }
 
     private func saveCache() {
-        if let data = try? JSONEncoder().encode(apps) {
+        // Slim cache: list fields only. Long descriptions,
+        // release notes and screenshots refill on refresh,
+        // so cold-start decoding stays fast.
+        let slim = apps.map { item -> CatalogApp in
+            var copy = item
+            copy.app.appDescription = nil
+            copy.app.screenshots = nil
+            copy.app.latest.notes = nil
+            return copy
+        }
+        if let data = try? JSONEncoder().encode(slim) {
             try? data.write(to: cacheURL, options: .atomic)
         }
     }
@@ -753,7 +763,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.24"
+let lcSourcesVersion = "0.3.25"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -890,8 +900,9 @@ struct SourcesView: View {
                 }
             }
             .refreshable { await state.load() }
+            .task { await state.loadIfStale() }
             .task {
-                await state.loadIfStale()
+                try? await Task.sleep(nanoseconds: 350_000_000)
                 showChips = true
             }
             .onAppear { Task { await state.checkPluginUpdate(force: true) } }
