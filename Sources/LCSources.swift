@@ -594,7 +594,8 @@ final class CatalogState: ObservableObject {
             .array(forKey: "LCAltStoreSourceURLs") ?? []
         let dictFormat = raw.first is [String: Any]
         let rebuilt: [Any] = sourceURLs.map {
-            dictFormat ? ["url": $0.absoluteString] : $0.absoluteString
+            dictFormat ? ["url": $0.absoluteString] as [String: Any]
+                : $0.absoluteString as Any
         }
         UserDefaults.standard.set(rebuilt,
                                   forKey: "LCAltStoreSourceURLs")
@@ -742,7 +743,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.18"
+let lcSourcesVersion = "0.3.19"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
