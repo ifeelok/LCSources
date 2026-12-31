@@ -544,30 +544,33 @@ final class CatalogState: ObservableObject {
             guard !didAutoCheck else { return }
             didAutoCheck = true
         }
-        let last = UserDefaults.standard.double(
-            forKey: "LCSources.lastUpdateCheck")
-        guard force || Date().timeIntervalSince1970 - last > 600
-        else { return }
-        UserDefaults.standard.set(Date().timeIntervalSince1970,
-                                  forKey: "LCSources.lastUpdateCheck")
+        // Use the releases/latest redirect instead of the GitHub
+        // API: no unauthenticated rate limit (60/hour/IP) to hit.
         guard let url = URL(string:
-            "https://api.github.com/repos/ifeelok/LCSources/releases/latest"),
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let json = try? JSONSerialization.jsonObject(with: data)
-                as? [String: Any],
-              let tag = json["tag_name"] as? String else { return }
-        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+            "https://github.com/ifeelok/LCSources/releases/latest")
+        else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared
+                .data(for: request),
+              let finalURL = response.url,
+              let tag = finalURL.pathComponents.last,
+              tag.hasPrefix("v") else {
+            if manual { message = "检查更新失败，请稍后再试" }
+            return
+        }
+        let version = String(tag.dropFirst())
         guard VersionCompare.compare(version, lcSourcesVersion)
                 == .orderedDescending else {
             if manual { message = "已是最新版 v\(lcSourcesVersion)" }
             return
         }
-        let assets = json["assets"] as? [[String: Any]] ?? []
-        if let asset = assets.first(where: {
-            ($0["name"] as? String) == "LCSources.dylib"
-        }), let link = asset["browser_download_url"] as? String {
-            latestPluginVersion = version
-            pluginUpdateURL = URL(string: link)
+        latestPluginVersion = version
+        pluginUpdateURL = URL(string:
+            "https://github.com/ifeelok/LCSources/releases/download/"
+            + "\(tag)/LCSources.dylib")
+        if manual {
+            message = "发现新版 v\(version)，点顶部横幅更新"
         }
     }
 
@@ -629,7 +632,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.12"
+let lcSourcesVersion = "0.3.13"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
