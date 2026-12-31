@@ -535,7 +535,15 @@ final class CatalogState: ObservableObject {
     @Published var pluginUpdateURL: URL?
     @Published var updatingPlugin = false
 
+    private var didAutoCheck = false
+
     func checkPluginUpdate(force: Bool = false, manual: Bool = false) async {
+        // Automatic check runs once per LC launch (first visit
+        // to the Sources tab); manual taps always check.
+        if !manual {
+            guard !didAutoCheck else { return }
+            didAutoCheck = true
+        }
         let last = UserDefaults.standard.double(
             forKey: "LCSources.lastUpdateCheck")
         guard force || Date().timeIntervalSince1970 - last > 600
@@ -621,7 +629,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.11"
+let lcSourcesVersion = "0.3.12"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
