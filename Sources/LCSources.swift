@@ -396,6 +396,14 @@ final class CatalogState: ObservableObject {
     @Published var apps: [CatalogApp] = []
     @Published var sourceNames: [String] = []
     @Published var isLoading = false
+    @Published var cacheChecked = false
+
+    override init() {
+        super.init()
+        // Warm the cache as soon as the plugin loads, so the
+        // first visit to the Sources tab shows the list at once.
+        Task { await loadCacheIfNeeded() }
+    }
     @Published var failedCount = 0
     @Published var message: String?
     @Published var progress: [String: Double] = [:]
@@ -449,6 +457,7 @@ final class CatalogState: ObservableObject {
                 try? JSONDecoder().decode([CatalogApp].self, from: $0)
             }
         }.value
+        cacheChecked = true
         guard let cached, !cached.isEmpty, apps.isEmpty else { return }
         apps = cached
         var seen: [String] = []
@@ -466,8 +475,6 @@ final class CatalogState: ObservableObject {
 
     func loadIfStale() async {
         await loadCacheIfNeeded()
-        // Let the tab transition finish before hitting the network.
-        try? await Task.sleep(nanoseconds: 600_000_000)
         if let lastLoad, Date().timeIntervalSince(lastLoad) < 30 * 60,
            !apps.isEmpty { return }
         await load()
@@ -743,7 +750,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.22"
+let lcSourcesVersion = "0.3.23"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -803,7 +810,8 @@ struct SourcesView: View {
                                     in: RoundedRectangle(cornerRadius: 14))
                     }
                     chips
-                    if state.isLoading && state.apps.isEmpty {
+                    if (state.isLoading || !state.cacheChecked)
+                        && state.apps.isEmpty {
                         ProgressView("正在拉取软件源…")
                             .frame(maxWidth: .infinity)
                             .padding(.top, 60)
