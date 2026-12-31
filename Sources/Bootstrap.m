@@ -78,8 +78,12 @@ static void LCSourcesScan(UIViewController *vc) {
             LCSourcesIsStockSources(selected, tab, index)) {
             if (!LCSourcesOverlayVC ||
                 LCSourcesOverlayVC.parentViewController != selected) {
-                LCSourcesRemoveOverlay();
-                LCSourcesOverlayVC = LCSourcesTabViewController();
+                if (LCSourcesOverlayVC.parentViewController != nil) {
+                    LCSourcesRemoveOverlay();
+                }
+                if (!LCSourcesOverlayVC) {
+                    LCSourcesOverlayVC = LCSourcesTabViewController();
+                }
                 [selected addChildViewController:LCSourcesOverlayVC];
                 LCSourcesOverlayVC.view.frame = selected.view.bounds;
                 LCSourcesOverlayVC.view.autoresizingMask =
