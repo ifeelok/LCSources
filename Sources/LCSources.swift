@@ -632,7 +632,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.16"
+let lcSourcesVersion = "0.3.17"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -731,6 +731,15 @@ struct SourcesView: View {
                 .padding(.bottom, 20)
             }
             .background(Color(.systemGroupedBackground))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 60)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > 80, abs(dx) > abs(dy) * 2
+                        else { return }
+                        switchSource(forward: dx < 0)
+                    })
             .navigationTitle("源")
             .searchable(text: $query, prompt: "搜索应用")
             .toolbar {
@@ -771,6 +780,16 @@ struct SourcesView: View {
                 Text(state.message ?? "")
             }
         }
+    }
+
+    /// Swipe left/right cycles through 全部 + each source.
+    private func switchSource(forward: Bool) {
+        let options: [String?] = [nil] + state.sourceNames.map { $0 }
+        guard options.count > 1 else { return }
+        let current = options.firstIndex(of: selectedSource) ?? 0
+        let next = (current + (forward ? 1 : -1) + options.count)
+            % options.count
+        withAnimation { selectedSource = options[next] }
     }
 
     private var chips: some View {
