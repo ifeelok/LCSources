@@ -206,6 +206,7 @@ struct SourceApp: Codable {
     var subtitle: String?
     var appDescription: String?
     var detailURL: URL?
+    var screenshots: [URL]?
 }
 
 enum SourceFetcher {
@@ -244,9 +245,28 @@ enum SourceFetcher {
                 developerName: rawApp["developerName"] as? String,
                 subtitle: rawApp["subtitle"] as? String,
                 appDescription: rawApp["localizedDescription"] as? String,
-                detailURL: detail))
+                detailURL: detail,
+                screenshots: Self.screenshotURLs(of: rawApp)))
         }
         return (sourceName, apps)
+    }
+
+    private static func screenshotURLs(of app: [String: Any]) -> [URL]? {
+        var urls: [URL] = []
+        for key in ["screenshotURLs", "screenshots"] {
+            for entry in app[key] as? [Any] ?? [] {
+                if let string = entry as? String,
+                   let url = URL(string: string) {
+                    urls.append(url)
+                } else if let dict = entry as? [String: Any],
+                          let string = dict["imageURL"] as? String
+                              ?? dict["url"] as? String,
+                          let url = URL(string: string) {
+                    urls.append(url)
+                }
+            }
+        }
+        return urls.isEmpty ? nil : urls
     }
 
     private static func latestVersion(of app: [String: Any], base: URL) -> SourceVersion? {
@@ -344,6 +364,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
 struct CatalogApp: Identifiable, Hashable, Codable {
     var app: SourceApp
     var sourceName: String
+    var sourceURL: String?
     var installedVersion: String?
     var id: String { app.bundleID + "|" + sourceName }
     var hasUpdate: Bool {
@@ -378,6 +399,37 @@ final class CatalogState: ObservableObject {
     @Published var failedCount = 0
     @Published var message: String?
     @Published var progress: [String: Double] = [:]
+    @Published var remarks: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "LCSources.remarks")
+            as? [String: String] ?? [:]
+    @Published var sourceHealth: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "LCSources.health")
+            as? [String: String] ?? [:]
+    @Published var queuedIDs: [String] = []
+    private var installQueue: [CatalogApp] = []
+    private var downloading = false
+
+    /// Remark if set, else the source's own name.
+    func displayName(for item: CatalogApp) -> String {
+        if let url = item.sourceURL, let remark = remarks[url],
+           !remark.isEmpty { return remark }
+        return item.sourceName
+    }
+    func displayName(forSourceName name: String) -> String {
+        if let item = apps.first(where: { $0.sourceName == name }) {
+            return displayName(for: item)
+        }
+        return name
+    }
+    func setRemark(_ remark: String, for url: URL) {
+        let trimmed = remark.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            remarks.removeValue(forKey: url.absoluteString)
+        } else {
+            remarks[url.absoluteString] = trimmed
+        }
+        UserDefaults.standard.set(remarks, forKey: "LCSources.remarks")
+    }
     private var lastLoad: Date?
 
     private var cacheURL: URL {
@@ -399,7 +451,11 @@ final class CatalogState: ObservableObject {
         }.value
         guard let cached, !cached.isEmpty, apps.isEmpty else { return }
         apps = cached
-        sourceNames = Array(Set(cached.map { $0.sourceName })).sorted()
+        var seen: [String] = []
+        for item in cached where !seen.contains(item.sourceName) {
+            seen.append(item.sourceName)
+        }
+        sourceNames = seen
     }
 
     private func saveCache() {
@@ -428,24 +484,46 @@ final class CatalogState: ObservableObject {
                 .map { ($0.bundleID, $0.version) },
             uniquingKeysWith: { first, _ in first })
         var collected: [CatalogApp] = []
-        var names: [String] = []
+        var nameByURL: [String: String] = [:]
         var failed = 0
-        await withTaskGroup(of: (String, [SourceApp])?.self) { group in
+        let stamp = DateFormatter.localizedString(
+            from: Date(), dateStyle: .none, timeStyle: .short)
+        await withTaskGroup(
+            of: (URL, String, [SourceApp])?.self) { group in
             for url in urls {
-                group.addTask { try? await SourceFetcher.fetch(url) }
+                group.addTask {
+                    guard let (name, apps) =
+                        try? await SourceFetcher.fetch(url)
+                    else { return nil }
+                    return (url, name, apps)
+                }
             }
             for await result in group {
-                guard let (name, sourceApps) = result else {
+                guard let (url, name, sourceApps) = result else {
                     failed += 1
                     continue
                 }
-                names.append(name)
+                nameByURL[url.absoluteString] = name
+                sourceHealth[url.absoluteString] =
+                    "正常 · \(sourceApps.count) 个应用 · \(stamp)"
                 for app in sourceApps {
                     collected.append(CatalogApp(
                         app: app, sourceName: name,
+                        sourceURL: url.absoluteString,
                         installedVersion: installed[app.bundleID] ?? nil))
                 }
             }
+        }
+        for url in urls where nameByURL[url.absoluteString] == nil {
+            sourceHealth[url.absoluteString] = "拉取失败 · \(stamp)"
+        }
+        UserDefaults.standard.set(sourceHealth,
+                                  forKey: "LCSources.health")
+        // Keep LC's source order (user-arranged), not alphabetical.
+        var names: [String] = []
+        for url in urls {
+            if let name = nameByURL[url.absoluteString],
+               !names.contains(name) { names.append(name) }
         }
         // Same app in several sources: keep the newest version only.
         var best: [String: CatalogApp] = [:]
@@ -462,7 +540,7 @@ final class CatalogState: ObservableObject {
         // something; a total network failure keeps the cache.
         if !best.isEmpty {
             apps = Array(best.values)
-            sourceNames = names.sorted()
+            sourceNames = names
             saveCache()
         }
         failedCount = failed
@@ -508,6 +586,19 @@ final class CatalogState: ObservableObject {
         refreshSourceURLs()
         await load()
         return true
+    }
+
+    func moveSources(from: IndexSet, to: Int) {
+        sourceURLs.move(fromOffsets: from, toOffset: to)
+        let raw = UserDefaults.standard
+            .array(forKey: "LCAltStoreSourceURLs") ?? []
+        let dictFormat = raw.first is [String: Any]
+        let rebuilt: [Any] = sourceURLs.map {
+            dictFormat ? ["url": $0.absoluteString] : $0.absoluteString
+        }
+        UserDefaults.standard.set(rebuilt,
+                                  forKey: "LCAltStoreSourceURLs")
+        Task { await load() }
     }
 
     func removeSource(_ url: URL) {
@@ -596,7 +687,24 @@ final class CatalogState: ObservableObject {
 
     func install(_ item: CatalogApp) {
         let key = item.id
-        guard progress[key] == nil else { return }
+        guard progress[key] == nil, !queuedIDs.contains(key)
+        else { return }
+        installQueue.append(item)
+        queuedIDs = installQueue.map(\.id)
+        processQueue()
+    }
+
+    func cancelQueued(_ item: CatalogApp) {
+        installQueue.removeAll { $0.id == item.id }
+        queuedIDs = installQueue.map(\.id)
+    }
+
+    private func processQueue() {
+        guard !downloading, !installQueue.isEmpty else { return }
+        downloading = true
+        let item = installQueue.removeFirst()
+        queuedIDs = installQueue.map(\.id)
+        let key = item.id
         progress[key] = 0
         Task {
             do {
@@ -612,6 +720,8 @@ final class CatalogState: ObservableObject {
                 progress[key] = nil
                 message = "下载失败：\(error.localizedDescription)"
             }
+            downloading = false
+            processQueue()
         }
     }
 
@@ -632,7 +742,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.17"
+let lcSourcesVersion = "0.3.18"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -799,7 +909,8 @@ struct SourcesView: View {
                     selectedSource = nil
                 }
                 ForEach(state.sourceNames, id: \.self) { name in
-                    chip(title: name, selected: selectedSource == name) {
+                    chip(title: state.displayName(forSourceName: name),
+                         selected: selectedSource == name) {
                         selectedSource = name
                     }
                 }
@@ -907,7 +1018,8 @@ struct SourcesView: View {
     }
 
     private func metaLine(_ item: CatalogApp) -> String {
-        var parts = ["v\(item.app.latest.version)", item.sourceName]
+        var parts = ["v\(item.app.latest.version)",
+                     state.displayName(for: item)]
         if let date = item.app.latest.date, !date.isEmpty {
             parts.append(String(date.prefix(10)))
         }
@@ -919,7 +1031,17 @@ struct SourcesView: View {
 
     @ViewBuilder
     private func installButton(_ item: CatalogApp) -> some View {
-        if let value = state.progress[item.id] {
+        if let position = state.queuedIDs.firstIndex(of: item.id) {
+            Button("排队 \(position + 1)") {
+                state.cancelQueued(item)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+        } else if let value = state.progress[item.id] {
             ZStack {
                 Circle().stroke(Color.secondary.opacity(0.2), lineWidth: 3)
                 Circle()
@@ -972,7 +1094,7 @@ struct DetailView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
-                            Text("v\(item.app.latest.version) · \(item.sourceName)")
+                            Text("v\(item.app.latest.version) · \(state.displayName(for: item))")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -993,6 +1115,27 @@ struct DetailView: View {
                     }
                     .buttonStyle(.plain)
 
+                    if let shots = item.app.screenshots,
+                       !shots.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(shots, id: \.absoluteString) { url in
+                                    AsyncImage(url: url) { image in
+                                        image.resizable()
+                                            .scaledToFit()
+                                    } placeholder: {
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .fill(Color.secondary
+                                                .opacity(0.12))
+                                            .frame(width: 160, height: 320)
+                                    }
+                                    .frame(height: 320)
+                                    .clipShape(RoundedRectangle(
+                                        cornerRadius: 14))
+                                }
+                            }
+                        }
+                    }
                     if let notes = item.app.latest.notes, !notes.isEmpty {
                         section("更新说明", notes)
                     }
@@ -1061,6 +1204,8 @@ struct ManageSourcesView: View {
     @State private var newSource = ""
     @State private var adding = false
     @State private var error: String?
+    @State private var renaming: URL?
+    @State private var renameText = ""
 
     var body: some View {
         NavigationStack {
@@ -1092,16 +1237,33 @@ struct ManageSourcesView: View {
                             .foregroundStyle(.red)
                     }
                 }
-                Section("已添加的源（左滑删除）") {
+                Section("已添加的源（拖动排序 · 左滑删除/备注）") {
                     ForEach(state.sourceURLs, id: \.absoluteString) { url in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(state.sourceDisplayNames[url.absoluteString]
+                            Text(state.remarks[url.absoluteString]
+                                 ?? state.sourceDisplayNames[url.absoluteString]
                                  ?? url.host ?? url.absoluteString)
                                 .font(.body)
                             Text(url.absoluteString)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                            if let health =
+                                state.sourceHealth[url.absoluteString] {
+                                Text(health)
+                                    .font(.caption)
+                                    .foregroundStyle(
+                                        health.hasPrefix("正常")
+                                            ? Color.green : Color.red)
+                            }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button("备注") {
+                                renameText =
+                                    state.remarks[url.absoluteString] ?? ""
+                                renaming = url
+                            }
+                            .tint(.orange)
                         }
                         .swipeActions {
                             Button("删除", role: .destructive) {
@@ -1109,14 +1271,30 @@ struct ManageSourcesView: View {
                             }
                         }
                     }
+                    .onMove { from, to in
+                        state.moveSources(from: from, to: to)
+                    }
                 }
             }
             .navigationTitle("管理源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .alert("源备注", isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } })) {
+                TextField("备注名（留空清除）", text: $renameText)
+                Button("保存") {
+                    if let renaming {
+                        state.setRemark(renameText, for: renaming)
+                    }
+                    renaming = nil
+                }
+                Button("取消", role: .cancel) { renaming = nil }
             }
             .onAppear { state.refreshSourceURLs() }
         }
