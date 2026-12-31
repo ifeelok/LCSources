@@ -535,10 +535,10 @@ final class CatalogState: ObservableObject {
     @Published var pluginUpdateURL: URL?
     @Published var updatingPlugin = false
 
-    func checkPluginUpdate() async {
+    func checkPluginUpdate(force: Bool = false) async {
         let last = UserDefaults.standard.double(
             forKey: "LCSources.lastUpdateCheck")
-        guard Date().timeIntervalSince1970 - last > 6 * 3600
+        guard force || Date().timeIntervalSince1970 - last > 600
         else { return }
         UserDefaults.standard.set(Date().timeIntervalSince1970,
                                   forKey: "LCSources.lastUpdateCheck")
@@ -550,7 +550,10 @@ final class CatalogState: ObservableObject {
               let tag = json["tag_name"] as? String else { return }
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         guard VersionCompare.compare(version, lcSourcesVersion)
-                == .orderedDescending else { return }
+                == .orderedDescending else {
+            if force { message = "已是最新版 v\(lcSourcesVersion)" }
+            return
+        }
         let assets = json["assets"] as? [[String: Any]] ?? []
         if let asset = assets.first(where: {
             ($0["name"] as? String) == "LCSources.dylib"
@@ -618,7 +621,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.9"
+let lcSourcesVersion = "0.3.10"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -740,7 +743,8 @@ struct SourcesView: View {
                 }
             }
             .refreshable { await state.load() }
-            .task { await state.loadIfStale(); await state.checkPluginUpdate() }
+            .task { await state.loadIfStale() }
+            .onAppear { Task { await state.checkPluginUpdate(force: true) } }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
             }
@@ -796,6 +800,10 @@ struct SourcesView: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                Task { await state.checkPluginUpdate(force: true) }
+            }
     }
 
     /// Deterministic pastel tile with the app's initial, shown
