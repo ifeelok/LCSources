@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
+#import <objc/runtime.h>
 
 extern UIViewController *LCSourcesTabViewController(void);
 
@@ -68,10 +69,71 @@ static void LCSourcesRemoveOverlay(void) {
     LCSourcesOverlayVC = nil;
 }
 
+// MARK: - Intercept tab installation (no native-page flash)
+//
+// Same approach as RainHuih/LCAppUpdater: swizzle the tab bar
+// controller's setViewControllers so the stock Sources VC is
+// swapped for ours synchronously, before it can ever display.
+
+static NSArray *LCSourcesFilterTabs(NSArray *vcs) {
+    NSMutableArray *result = nil;
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+        UIViewController *candidate = vcs[i];
+        if (candidate == LCSourcesOverlayVC) continue;
+        NSString *title = candidate.tabBarItem.title ?: @"";
+        if (![title isEqualToString:@"源"] &&
+            ![title isEqualToString:@"Sources"] &&
+            ![title isEqualToString:@"Source"]) continue;
+        if (!result) result = [vcs mutableCopy];
+        if (!LCSourcesOverlayVC) {
+            LCSourcesOverlayVC = LCSourcesTabViewController();
+        }
+        LCSourcesOverlayVC.tabBarItem = candidate.tabBarItem;
+        result[i] = LCSourcesOverlayVC;
+    }
+    return result ?: vcs;
+}
+
+static void (*LCSourcesOrigSetVCs)(id, SEL, NSArray *);
+static void LCSourcesSetVCs(id self, SEL _cmd, NSArray *vcs) {
+    LCSourcesOrigSetVCs(self, _cmd, LCSourcesFilterTabs(vcs));
+}
+static void (*LCSourcesOrigSetVCsAnim)(id, SEL, NSArray *, BOOL);
+static void LCSourcesSetVCsAnim(id self, SEL _cmd, NSArray *vcs,
+                                BOOL animated) {
+    LCSourcesOrigSetVCsAnim(self, _cmd, LCSourcesFilterTabs(vcs),
+                            animated);
+}
+
+static NSMutableSet *LCSourcesHookedClasses = nil;
+static void LCSourcesHookTabClass(Class cls) {
+    if (!cls) return;
+    if (!LCSourcesHookedClasses) {
+        LCSourcesHookedClasses = [NSMutableSet set];
+    }
+    NSString *name = NSStringFromClass(cls);
+    if ([LCSourcesHookedClasses containsObject:name]) return;
+    [LCSourcesHookedClasses addObject:name];
+    Method m1 = class_getInstanceMethod(
+        cls, @selector(setViewControllers:));
+    if (m1) {
+        LCSourcesOrigSetVCs = (void *)method_getImplementation(m1);
+        method_setImplementation(m1, (IMP)LCSourcesSetVCs);
+    }
+    Method m2 = class_getInstanceMethod(
+        cls, @selector(setViewControllers:animated:));
+    if (m2) {
+        LCSourcesOrigSetVCsAnim =
+            (void *)method_getImplementation(m2);
+        method_setImplementation(m2, (IMP)LCSourcesSetVCsAnim);
+    }
+}
+
 static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
         UITabBarController *tab = (UITabBarController *)vc;
+        LCSourcesHookTabClass(tab.class);
         UIViewController *selected = tab.selectedViewController;
         NSUInteger index = [tab.viewControllers indexOfObject:selected];
         if (selected && index != NSNotFound &&
@@ -109,6 +171,7 @@ static void LCSourcesScan(UIViewController *vc) {
 
 static void LCSourcesStartOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        LCSourcesHookTabClass([UITabBarController class]);
         NSTimer *timer = [NSTimer
             scheduledTimerWithTimeInterval:0.05
                                    repeats:YES
