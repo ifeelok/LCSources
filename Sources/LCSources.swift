@@ -835,6 +835,7 @@ struct DetailView: View {
             .navigationTitle(item.app.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
             }
