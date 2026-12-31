@@ -136,3 +136,11 @@ static void LCSourcesStartOverlay(void) {
         });
     });
 }
+
+const char *LCSourcesOwnPath(void) {
+    Dl_info info;
+    if (dladdr((const void *)&LCSourcesOwnPath, &info) && info.dli_fname) {
+        return info.dli_fname;
+    }
+    return NULL;
+}

@@ -529,6 +529,57 @@ final class CatalogState: ObservableObject {
         Task { await load() }
     }
 
+    // MARK: Self update (GitHub Releases)
+
+    @Published var latestPluginVersion: String?
+    @Published var pluginUpdateURL: URL?
+    @Published var updatingPlugin = false
+
+    func checkPluginUpdate() async {
+        let last = UserDefaults.standard.double(
+            forKey: "LCSources.lastUpdateCheck")
+        guard Date().timeIntervalSince1970 - last > 6 * 3600
+        else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970,
+                                  forKey: "LCSources.lastUpdateCheck")
+        guard let url = URL(string:
+            "https://api.github.com/repos/ifeelok/LCSources/releases/latest"),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let tag = json["tag_name"] as? String else { return }
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard VersionCompare.compare(version, lcSourcesVersion)
+                == .orderedDescending else { return }
+        let assets = json["assets"] as? [[String: Any]] ?? []
+        if let asset = assets.first(where: {
+            ($0["name"] as? String) == "LCSources.dylib"
+        }), let link = asset["browser_download_url"] as? String {
+            latestPluginVersion = version
+            pluginUpdateURL = URL(string: link)
+        }
+    }
+
+    func updatePlugin() {
+        guard let pluginUpdateURL, !updatingPlugin else { return }
+        updatingPlugin = true
+        Task {
+            defer { updatingPlugin = false }
+            do {
+                let (file, _) = try await URLSession.shared
+                    .download(from: pluginUpdateURL)
+                let data = try Data(contentsOf: file)
+                let ownPath = String(cString: lcSourcesOwnPath())
+                try data.write(to: URL(fileURLWithPath: ownPath),
+                               options: .atomic)
+                latestPluginVersion = nil
+                message = "已更新到最新版。请在插件管理里重新签名 LCSources，然后彻底退出并重开 LiveContainer 生效。"
+            } catch {
+                message = "插件更新失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
     func install(_ item: CatalogApp) {
         let key = item.id
         guard progress[key] == nil else { return }
@@ -567,7 +618,10 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.3.4"
+let lcSourcesVersion = "0.3.5"
+
+@_silgen_name("LCSourcesOwnPath")
+func lcSourcesOwnPath() -> UnsafePointer<CChar>
 
 // MARK: - UI
 
@@ -607,6 +661,22 @@ struct SourcesView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let newVersion = state.latestPluginVersion {
+                        HStack {
+                            Image(systemName: "arrow.up.circle.fill")
+                            Text("LCSources v\(newVersion) 可用")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button(state.updatingPlugin ? "更新中…" : "更新") {
+                                state.updatePlugin()
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .disabled(state.updatingPlugin)
+                        }
+                        .padding(12)
+                        .background(Color.accentColor.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 14))
+                    }
                     chips
                     if state.isLoading && state.apps.isEmpty {
                         ProgressView("正在拉取软件源…")
@@ -670,7 +740,7 @@ struct SourcesView: View {
                 }
             }
             .refreshable { await state.load() }
-            .task { await state.loadIfStale() }
+            .task { await state.loadIfStale(); await state.checkPluginUpdate() }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
             }
