@@ -24,84 +24,89 @@ static BOOL LCSourcesIsPrimaryLiveContainer(void) {
     return NO;
 }
 
-static void LCSourcesStartHidingStockTab(void);
+static void LCSourcesStartOverlay(void);
 
 __attribute__((constructor))
 static void LCSourcesConstructor(void) {
     Dl_info info;
     if (!dladdr((const void *)&LCSourcesConstructor, &info) || !info.dli_fname) return;
     NSString *parent = [@(info.dli_fname).stringByDeletingLastPathComponent lastPathComponent];
-    if (![parent isEqualToString:@"UIAddOns"]) return;
+    if (![parent isEqualToString:@"UIAddOns"] &&
+        ![parent isEqualToString:@"global"]) return;
     Class helper = NSClassFromString(@"LCUITweakHelper");
     if (!helper || !LCSourcesIsPrimaryLiveContainer()) return;
-    NSString *language = NSLocale.preferredLanguages.firstObject ?: @"";
-    [helper registerTabBarItem:^UIViewController *{
-        return LCSourcesTabViewController();
-    } tag:@"lcsources"
-     tabBarText:[language hasPrefix:@"zh"] ? @"源" : @"Sources"
-     tabBarSystemImage:@"square.grid.2x2"];
-    LCSourcesStartHidingStockTab();
+    (void)helper;
+    LCSourcesStartOverlay();
 }
 
-// MARK: - Hide LiveContainer's stock Sources tab
+// MARK: - Overlay the stock Sources page
 //
-// SwiftUI's TabView is backed by a UITabBarController. Periodically
-// scan for it and drop the stock Sources tab (title 源/Sources),
-// keeping ours (marked with accessibilityIdentifier LCSourcesTab).
-// The scan repeats because SwiftUI may rebuild the tab list.
+// No extra tab: when the stock Sources tab is selected, our
+// SourcesView is added as a child covering it. Switching tabs
+// removes the overlay, so the stock page stays reachable by
+// disabling the plugin.
 
-static BOOL LCSourcesIsOurs(UIViewController *vc) {
-    if ([vc.view.accessibilityIdentifier isEqualToString:@"LCSourcesTab"]) {
-        return YES;
+static UIViewController *LCSourcesOverlayVC = nil;
+
+static BOOL LCSourcesIsStockSources(UIViewController *vc,
+                                    UITabBarController *tab,
+                                    NSUInteger index) {
+    NSString *title = vc.tabBarItem.title ?: @"";
+    if (title.length == 0 && index < tab.tabBar.items.count) {
+        title = ((UITabBarItem *)tab.tabBar.items[index]).title ?: @"";
     }
-    for (UIViewController *child in vc.childViewControllers) {
-        if (LCSourcesIsOurs(child)) return YES;
-    }
-    return NO;
+    return [title isEqualToString:@"源"] ||
+           [title isEqualToString:@"Sources"] ||
+           [title isEqualToString:@"Source"];
+}
+
+static void LCSourcesRemoveOverlay(void) {
+    if (!LCSourcesOverlayVC) return;
+    [LCSourcesOverlayVC willMoveToParentViewController:nil];
+    [LCSourcesOverlayVC.view removeFromSuperview];
+    [LCSourcesOverlayVC removeFromParentViewController];
+    LCSourcesOverlayVC = nil;
 }
 
 static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
         UITabBarController *tab = (UITabBarController *)vc;
-        NSArray *controllers = tab.viewControllers;
-        NSArray *items = tab.tabBar.items;
-        NSMutableArray *kept = [NSMutableArray array];
-        BOOL removed = NO;
-        for (NSUInteger i = 0; i < controllers.count; i++) {
-            UIViewController *child = controllers[i];
-            NSString *title = child.tabBarItem.title ?: @"";
-            if (title.length == 0 && i < items.count) {
-                title = ((UITabBarItem *)items[i]).title ?: @"";
-            }
-            BOOL isStockSources =
-                [title isEqualToString:@"源"] ||
-                [title isEqualToString:@"Sources"] ||
-                [title isEqualToString:@"Source"];
-            if (isStockSources && !LCSourcesIsOurs(child)) {
-                removed = YES;
+        UIViewController *selected = tab.selectedViewController;
+        NSUInteger index = [tab.viewControllers indexOfObject:selected];
+        if (selected && index != NSNotFound &&
+            LCSourcesIsStockSources(selected, tab, index)) {
+            if (!LCSourcesOverlayVC ||
+                LCSourcesOverlayVC.parentViewController != selected) {
+                LCSourcesRemoveOverlay();
+                LCSourcesOverlayVC = LCSourcesTabViewController();
+                [selected addChildViewController:LCSourcesOverlayVC];
+                LCSourcesOverlayVC.view.frame = selected.view.bounds;
+                LCSourcesOverlayVC.view.autoresizingMask =
+                    UIViewAutoresizingFlexibleWidth |
+                    UIViewAutoresizingFlexibleHeight;
+                [selected.view addSubview:LCSourcesOverlayVC.view];
+                [LCSourcesOverlayVC didMoveToParentViewController:selected];
             } else {
-                [kept addObject:child];
+                [selected.view bringSubviewToFront:LCSourcesOverlayVC.view];
             }
-        }
-        if (removed && kept.count > 0) {
-            UIViewController *selected = tab.selectedViewController;
-            tab.viewControllers = kept;
-            if ([kept containsObject:selected]) {
-                tab.selectedViewController = selected;
-            }
+        } else if (LCSourcesOverlayVC &&
+                   LCSourcesOverlayVC.parentViewController != nil &&
+                   LCSourcesOverlayVC.parentViewController != selected) {
+            // Another tab is showing; keep overlay attached to the
+            // (hidden) sources tab so it is instant on return.
         }
     }
     for (UIViewController *child in vc.childViewControllers) {
-        LCSourcesScan(child);
+        if (child != LCSourcesOverlayVC) LCSourcesScan(child);
     }
     if (vc.presentedViewController) LCSourcesScan(vc.presentedViewController);
 }
 
-static void LCSourcesStartHidingStockTab(void) {
+static void LCSourcesStartOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSTimer *timer = [NSTimer
-            scheduledTimerWithTimeInterval:0.5
+            scheduledTimerWithTimeInterval:0.4
                                    repeats:YES
                                      block:^(NSTimer *t) {
             for (UIScene *scene in
