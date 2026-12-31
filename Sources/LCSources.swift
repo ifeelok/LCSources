@@ -9,7 +9,9 @@ import UIKit
 @_cdecl("LCSourcesTabViewController")
 public func lcSourcesTabViewController() -> UIViewController {
     MainActor.assumeIsolated {
-        UIHostingController(rootView: SourcesView())
+        let vc = UIHostingController(rootView: SourcesView())
+        vc.view.accessibilityIdentifier = "LCSourcesTab"
+        return vc
     }
 }
 
@@ -425,6 +427,58 @@ final class CatalogState: ObservableObject {
         failedCount = failed
     }
 
+    // MARK: Source management (writes LC's own source list)
+
+    @Published var sourceURLs: [URL] = []
+
+    func refreshSourceURLs() {
+        sourceURLs = LCDiscovery.sourceURLs()
+    }
+
+    func addSource(_ text: String) async -> Bool {
+        var candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !candidate.contains("://") { candidate = "https://" + candidate }
+        guard let url = URL(string: candidate),
+              url.host != nil else { return false }
+        // Validate it really is an AltStore source before saving.
+        guard (try? await SourceFetcher.fetch(url)) != nil else {
+            return false
+        }
+        var raw = UserDefaults.standard
+            .array(forKey: "LCAltStoreSourceURLs") ?? []
+        let exists = LCDiscovery.sourceURLs().contains(url)
+        if !exists {
+            if raw.first is [String: Any] {
+                raw.append(["url": url.absoluteString])
+            } else {
+                raw.append(url.absoluteString)
+            }
+            UserDefaults.standard.set(raw, forKey: "LCAltStoreSourceURLs")
+        }
+        refreshSourceURLs()
+        await load()
+        return true
+    }
+
+    func removeSource(_ url: URL) {
+        var raw = UserDefaults.standard
+            .array(forKey: "LCAltStoreSourceURLs") ?? []
+        raw.removeAll { item in
+            if let string = item as? String {
+                return URL(string: string) == url
+            }
+            if let dict = item as? [String: Any],
+               let string = dict["url"] as? String
+                ?? dict["sourceURL"] as? String {
+                return URL(string: string) == url
+            }
+            return false
+        }
+        UserDefaults.standard.set(raw, forKey: "LCAltStoreSourceURLs")
+        refreshSourceURLs()
+        Task { await load() }
+    }
+
     func install(_ item: CatalogApp) {
         let key = item.id
         guard progress[key] == nil else { return }
@@ -471,6 +525,7 @@ struct SourcesView: View {
     @State private var selectedSource: String?
     @State private var sortByDate = true
     @State private var detail: CatalogApp?
+    @State private var managingSources = false
 
     private var filtered: [CatalogApp] {
         var list = state.apps
@@ -534,6 +589,14 @@ struct SourcesView: View {
             .navigationTitle("源")
             .searchable(text: $query, prompt: "搜索应用")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        state.refreshSourceURLs()
+                        managingSources = true
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("排序", selection: $sortByDate) {
@@ -549,6 +612,9 @@ struct SourcesView: View {
             .task { await state.loadIfStale() }
             .sheet(item: $detail) { item in
                 DetailView(item: item)
+            }
+            .sheet(isPresented: $managingSources) {
+                ManageSourcesView()
             }
             .alert("提示", isPresented: Binding(
                 get: { state.message != nil },
@@ -769,6 +835,14 @@ struct DetailView: View {
             .navigationTitle(item.app.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        state.refreshSourceURLs()
+                        managingSources = true
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
@@ -802,6 +876,74 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
             Text(text).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
+
+struct ManageSourcesView: View {
+    @ObservedObject private var state = CatalogState.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var newSource = ""
+    @State private var adding = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("添加源") {
+                    HStack {
+                        TextField("源地址（https://…）", text: $newSource)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        Button(adding ? "验证中…" : "添加") {
+                            Task {
+                                adding = true
+                                let ok = await state.addSource(newSource)
+                                adding = false
+                                if ok {
+                                    newSource = ""
+                                    error = nil
+                                } else {
+                                    error = "无法读取这个源，请检查地址。"
+                                }
+                            }
+                        }
+                        .disabled(newSource.isEmpty || adding)
+                    }
+                    if let error {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Section("已添加的源（左滑删除）") {
+                    ForEach(state.sourceURLs, id: \.absoluteString) { url in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(url.host ?? url.absoluteString)
+                                .font(.body)
+                            Text(url.absoluteString)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .swipeActions {
+                            Button("删除", role: .destructive) {
+                                state.removeSource(url)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("管理源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { state.refreshSourceURLs() }
         }
     }
 }

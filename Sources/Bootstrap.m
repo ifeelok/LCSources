@@ -24,6 +24,8 @@ static BOOL LCSourcesIsPrimaryLiveContainer(void) {
     return NO;
 }
 
+static void LCSourcesStartHidingStockTab(void);
+
 __attribute__((constructor))
 static void LCSourcesConstructor(void) {
     Dl_info info;
@@ -38,4 +40,70 @@ static void LCSourcesConstructor(void) {
     } tag:@"lcsources"
      tabBarText:[language hasPrefix:@"zh"] ? @"源" : @"Sources"
      tabBarSystemImage:@"square.grid.2x2"];
+    LCSourcesStartHidingStockTab();
+}
+
+// MARK: - Hide LiveContainer's stock Sources tab
+//
+// SwiftUI's TabView is backed by a UITabBarController. Periodically
+// scan for it and drop the stock Sources tab (title 源/Sources),
+// keeping ours (marked with accessibilityIdentifier LCSourcesTab).
+// The scan repeats because SwiftUI may rebuild the tab list.
+
+static void LCSourcesScan(UIViewController *vc) {
+    if (!vc) return;
+    if ([vc isKindOfClass:[UITabBarController class]]) {
+        UITabBarController *tab = (UITabBarController *)vc;
+        NSMutableArray *kept = [NSMutableArray array];
+        BOOL removed = NO;
+        for (UIViewController *child in tab.viewControllers) {
+            NSString *title = child.tabBarItem.title ?: @"";
+            BOOL isStockSources =
+                [title isEqualToString:@"源"] ||
+                [title isEqualToString:@"Sources"] ||
+                [title isEqualToString:@"Source"];
+            BOOL isOurs = [child.view.accessibilityIdentifier
+                isEqualToString:@"LCSourcesTab"];
+            // Our tab may be wrapped; check descendants too.
+            if (!isOurs) {
+                for (UIViewController *sub in child.childViewControllers) {
+                    if ([sub.view.accessibilityIdentifier
+                            isEqualToString:@"LCSourcesTab"]) {
+                        isOurs = YES;
+                        break;
+                    }
+                }
+            }
+            if (isStockSources && !isOurs) {
+                removed = YES;
+            } else {
+                [kept addObject:child];
+            }
+        }
+        if (removed && kept.count > 0) {
+            UIViewController *selected = tab.selectedViewController;
+            tab.viewControllers = kept;
+            if ([kept containsObject:selected]) {
+                tab.selectedViewController = selected;
+            }
+        }
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        LCSourcesScan(child);
+    }
+    if (vc.presentedViewController) LCSourcesScan(vc.presentedViewController);
+}
+
+static void LCSourcesStartHidingStockTab(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSTimer *timer = [NSTimer
+            scheduledTimerWithTimeInterval:0.5
+                                   repeats:YES
+                                     block:^(NSTimer *t) {
+            for (UIWindow *window in UIApplication.sharedApplication.windows) {
+                LCSourcesScan(window.rootViewController);
+            }
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    });
 }
