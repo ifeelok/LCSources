@@ -203,11 +203,112 @@ static void LCSourcesHookViewWillAppear(void) {
     });
 }
 
+// MARK: - Skeleton cover for the cold-start flash
+// Independent window shown the instant the Sources tab is
+// touched (first time per launch), faded out once our page
+// is in place. Does not touch the tab structure.
+static UIWindow *LCSourcesCoverWindow = nil;
+static BOOL LCSourcesCoverShown = NO;
+static void LCSourcesHideCover(void) {
+    if (!LCSourcesCoverWindow) return;
+    UIWindow *window = LCSourcesCoverWindow;
+    LCSourcesCoverWindow = nil;
+    [UIView animateWithDuration:0.25 animations:^{
+        window.alpha = 0;
+    } completion:^(BOOL done) {
+        window.hidden = YES;
+    }];
+}
+static void LCSourcesShowCover(UIWindowScene *scene) {
+    if (LCSourcesCoverShown || LCSourcesCoverWindow || !scene) return;
+    LCSourcesCoverShown = YES;
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
+    window.frame = scene.coordinateSpace.bounds;
+    window.windowLevel = UIWindowLevelAlert - 1;
+    window.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    window.userInteractionEnabled = NO;
+    UILabel *label = [[UILabel alloc] init];
+    label.text = @"源";
+    label.font = [UIFont boldSystemFontOfSize:28];
+    label.textColor = UIColor.labelColor;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [window addSubview:label];
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+        initWithActivityIndicatorStyle:
+            UIActivityIndicatorViewStyleMedium];
+    spinner.translatesAutoresizingMaskIntoConstraints = NO;
+    [spinner startAnimating];
+    [window addSubview:spinner];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:
+            window.safeAreaLayoutGuide.topAnchor constant:16],
+        [label.leadingAnchor constraintEqualToAnchor:
+            window.leadingAnchor constant:20],
+        [spinner.centerXAnchor constraintEqualToAnchor:
+            window.centerXAnchor],
+        [spinner.centerYAnchor constraintEqualToAnchor:
+            window.centerYAnchor],
+    ]];
+    window.hidden = NO;
+    LCSourcesCoverWindow = window;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        LCSourcesHideCover();
+    });
+}
+
+@interface LCSourcesCoverTarget : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation LCSourcesCoverTarget
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:
+        (UIGestureRecognizer *)other {
+    return YES;
+}
+- (void)tabTouched:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    UITabBar *bar = (UITabBar *)gesture.view;
+    NSArray *items = bar.items;
+    if (items.count == 0 || bar.bounds.size.width == 0) return;
+    CGPoint point = [gesture locationInView:bar];
+    NSUInteger index = (NSUInteger)(point.x /
+        (bar.bounds.size.width / items.count));
+    if (index >= items.count) return;
+    NSString *title = ((UITabBarItem *)items[index]).title ?: @"";
+    if (![title isEqualToString:@"源"] &&
+        ![title isEqualToString:@"Sources"] &&
+        ![title isEqualToString:@"Source"]) return;
+    LCSourcesShowCover(bar.window.windowScene);
+}
+@end
+static LCSourcesCoverTarget *LCSourcesCoverShared = nil;
+static void LCSourcesAttachCoverGesture(UITabBarController *tab) {
+    UITabBar *bar = tab.tabBar;
+    if (!bar) return;
+    for (UIGestureRecognizer *g in bar.gestureRecognizers) {
+        if ([g isKindOfClass:[UILongPressGestureRecognizer class]] &&
+            g.delegate == (id)LCSourcesCoverShared) return;
+    }
+    if (!LCSourcesCoverShared) {
+        LCSourcesCoverShared = [LCSourcesCoverTarget new];
+    }
+    UILongPressGestureRecognizer *gesture =
+        [[UILongPressGestureRecognizer alloc]
+            initWithTarget:LCSourcesCoverShared
+                    action:@selector(tabTouched:)];
+    gesture.minimumPressDuration = 0;
+    gesture.cancelsTouchesInView = NO;
+    gesture.delegate = LCSourcesCoverShared;
+    [bar addGestureRecognizer:gesture];
+}
+
 static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
         UITabBarController *tab = (UITabBarController *)vc;
         LCSourcesHookTabClass(tab.class);
+        LCSourcesAttachCoverGesture(tab);
         UIViewController *selected = tab.selectedViewController;
         NSUInteger index = [tab.viewControllers indexOfObject:selected];
         if (selected && index != NSNotFound &&
@@ -229,6 +330,13 @@ static void LCSourcesScan(UIViewController *vc) {
                 [LCSourcesOverlayVC didMoveToParentViewController:selected];
             } else {
                 [selected.view bringSubviewToFront:LCSourcesOverlayVC.view];
+            }
+            if (LCSourcesCoverWindow) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                             (int64_t)(0.3 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    LCSourcesHideCover();
+                });
             }
         } else if (LCSourcesOverlayVC &&
                    LCSourcesOverlayVC.parentViewController != nil &&
