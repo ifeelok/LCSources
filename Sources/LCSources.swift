@@ -367,6 +367,11 @@ extension SourceApp: Hashable {
 @MainActor
 final class CatalogState: ObservableObject {
     static let shared = CatalogState()
+    static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
     @Published var apps: [CatalogApp] = []
     @Published var sourceNames: [String] = []
     @Published var isLoading = false
@@ -571,6 +576,7 @@ struct SourcesView: View {
     @State private var sortByDate = true
     @State private var detail: CatalogApp?
     @State private var managingSources = false
+    @State private var visibleCount = 40
 
     private var filtered: [CatalogApp] {
         var list = state.apps
@@ -620,10 +626,18 @@ struct SourcesView: View {
                         .padding(.top, 60)
                     } else {
                         LazyVStack(spacing: 12) {
-                            ForEach(filtered) { item in
+                            ForEach(Array(filtered.prefix(visibleCount))) { item in
                                 card(item)
+                                    .onAppear {
+                                        if item.id == filtered.prefix(visibleCount).last?.id,
+                                           visibleCount < filtered.count {
+                                            visibleCount += 40
+                                        }
+                                    }
                             }
                         }
+                        .onChange(of: query) { _ in visibleCount = 40 }
+                        .onChange(of: selectedSource) { _ in visibleCount = 40 }
                     }
                     footer
                 }
@@ -712,15 +726,30 @@ struct SourcesView: View {
             .frame(maxWidth: .infinity)
     }
 
+    /// Deterministic pastel tile with the app's initial, shown
+    /// while the icon downloads (and if it never does).
+    private func iconPlaceholder(_ name: String) -> some View {
+        let hue = Double(abs(name.hashValue) % 360) / 360.0
+        return RoundedRectangle(cornerRadius: 14)
+            .fill(LinearGradient(
+                colors: [Color(hue: hue, saturation: 0.45, brightness: 0.75),
+                         Color(hue: hue, saturation: 0.65, brightness: 0.55)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(
+                Text(String(name.prefix(1)).uppercased())
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.9)))
+    }
+
     private func card(_ item: CatalogApp) -> some View {
         HStack(spacing: 14) {
-            AsyncImage(url: item.app.iconURL) { image in
-                image.resizable().scaledToFit()
-            } placeholder: {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.secondary.opacity(0.12))
-                    .overlay(Image(systemName: "app")
-                        .foregroundStyle(.secondary))
+            AsyncImage(url: item.app.iconURL,
+                       transaction: Transaction(animation: nil)) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFit()
+                } else {
+                    iconPlaceholder(item.app.name)
+                }
             }
             .frame(width: 58, height: 58)
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -773,8 +802,7 @@ struct SourcesView: View {
             parts.append(String(date.prefix(10)))
         }
         if let size = item.app.latest.size, size > 0 {
-            parts.append(ByteCountFormatter.string(
-                fromByteCount: size, countStyle: .file))
+            parts.append(CatalogState.byteFormatter.string(fromByteCount: size))
         }
         return parts.joined(separator: " · ")
     }
@@ -896,8 +924,7 @@ struct DetailView: View {
             parts.append(String(date.prefix(10)))
         }
         if let size = item.app.latest.size, size > 0 {
-            parts.append(ByteCountFormatter.string(
-                fromByteCount: size, countStyle: .file))
+            parts.append(CatalogState.byteFormatter.string(fromByteCount: size))
         }
         if let minOS = item.app.latest.minOSVersion, !minOS.isEmpty {
             parts.append("iOS \(minOS)+")
