@@ -215,7 +215,6 @@ static void LCSourcesScan(UIViewController *vc) {
 static void LCSourcesStartOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         LCSourcesHookTabClass([UITabBarController class]);
-        LCSourcesHookViewWillAppear();
         NSTimer *timer = [NSTimer
             scheduledTimerWithTimeInterval:0.05
                                    repeats:YES
