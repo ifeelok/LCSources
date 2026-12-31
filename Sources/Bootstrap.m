@@ -129,6 +129,45 @@ static void LCSourcesHookTabClass(Class cls) {
     }
 }
 
+static void LCSourcesScan(UIViewController *vc);
+// Cover-mask: intercept the stock Sources page's viewWillAppear
+// and hide it synchronously before first display, so the cold
+// start flash never reaches the screen. The scan then swaps in
+// our VC; the stock page stays hidden underneath.
+static void (*LCSourcesOrigViewWillAppear)(id, SEL, BOOL);
+static void LCSourcesViewWillAppear(id self, SEL _cmd, BOOL animated) {
+    UIViewController *vc = (UIViewController *)self;
+    NSString *title = vc.tabBarItem.title ?: @"";
+    BOOL isStockSources =
+        ([title isEqualToString:@"源"] ||
+         [title isEqualToString:@"Sources"] ||
+         [title isEqualToString:@"Source"]) &&
+        vc != LCSourcesOverlayVC;
+    if (isStockSources) {
+        vc.view.hidden = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (UIScene *scene in
+                     UIApplication.sharedApplication.connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                    LCSourcesScan(window.rootViewController);
+                }
+            }
+        });
+    }
+    LCSourcesOrigViewWillAppear(self, _cmd, animated);
+}
+static void LCSourcesHookViewWillAppear(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod(
+            [UIViewController class], @selector(viewWillAppear:));
+        LCSourcesOrigViewWillAppear =
+            (void *)method_getImplementation(m);
+        method_setImplementation(m, (IMP)LCSourcesViewWillAppear);
+    });
+}
+
 static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
@@ -172,6 +211,7 @@ static void LCSourcesScan(UIViewController *vc) {
 static void LCSourcesStartOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         LCSourcesHookTabClass([UITabBarController class]);
+        LCSourcesHookViewWillAppear();
         NSTimer *timer = [NSTimer
             scheduledTimerWithTimeInterval:0.05
                                    repeats:YES
