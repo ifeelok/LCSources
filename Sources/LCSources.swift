@@ -398,8 +398,7 @@ final class CatalogState: ObservableObject {
     @Published var isLoading = false
     @Published var cacheChecked = false
 
-    override init() {
-        super.init()
+    init() {
         // Warm the cache as soon as the plugin loads, so the
         // first visit to the Sources tab shows the list at once.
         Task { await loadCacheIfNeeded() }
