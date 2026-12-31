@@ -72,19 +72,10 @@ static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
         UITabBarController *tab = (UITabBarController *)vc;
-        // Attach to the stock Sources tab as soon as it exists,
-        // selected or not, so it is already covered before the
-        // user ever taps it (no native-page flash).
-        UIViewController *selected = nil;
-        NSUInteger index = NSNotFound;
-        for (NSUInteger i = 0; i < tab.viewControllers.count; i++) {
-            if (LCSourcesIsStockSources(tab.viewControllers[i], tab, i)) {
-                selected = tab.viewControllers[i];
-                index = i;
-                break;
-            }
-        }
-        if (selected) {
+        UIViewController *selected = tab.selectedViewController;
+        NSUInteger index = [tab.viewControllers indexOfObject:selected];
+        if (selected && index != NSNotFound &&
+            LCSourcesIsStockSources(selected, tab, index)) {
             if (!LCSourcesOverlayVC ||
                 LCSourcesOverlayVC.parentViewController != selected) {
                 if (LCSourcesOverlayVC.parentViewController != nil) {
@@ -119,7 +110,7 @@ static void LCSourcesScan(UIViewController *vc) {
 static void LCSourcesStartOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSTimer *timer = [NSTimer
-            scheduledTimerWithTimeInterval:0.15
+            scheduledTimerWithTimeInterval:0.05
                                    repeats:YES
                                      block:^(NSTimer *t) {
             for (UIScene *scene in
