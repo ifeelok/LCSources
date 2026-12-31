@@ -24,7 +24,7 @@ struct InstalledApp: Hashable {
     var build: String?
 }
 
-struct SourceVersion: Hashable {
+struct SourceVersion: Hashable, Codable {
     var version: String
     var build: String?
     var downloadURL: URL
@@ -197,7 +197,7 @@ enum LCDiscovery {
 
 // MARK: - AltStore source parsing
 
-struct SourceApp {
+struct SourceApp: Codable {
     var bundleID: String
     var name: String
     var iconURL: URL?
@@ -341,7 +341,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
 
 // MARK: - Catalog state
 
-struct CatalogApp: Identifiable, Hashable {
+struct CatalogApp: Identifiable, Hashable, Codable {
     var app: SourceApp
     var sourceName: String
     var installedVersion: String?
@@ -375,7 +375,31 @@ final class CatalogState: ObservableObject {
     @Published var progress: [String: Double] = [:]
     private var lastLoad: Date?
 
+    private var cacheURL: URL {
+        FileManager.default.urls(for: .documentDirectory,
+                                 in: .userDomainMask)[0]
+            .appendingPathComponent("LCSourcesCache.json")
+    }
+
+    /// Show the last fetched catalog instantly, then refresh.
+    func loadCacheIfNeeded() {
+        guard apps.isEmpty,
+              let data = try? Data(contentsOf: cacheURL),
+              let cached = try? JSONDecoder().decode(
+                [CatalogApp].self, from: data),
+              !cached.isEmpty else { return }
+        apps = cached
+        sourceNames = Array(Set(cached.map { $0.sourceName })).sorted()
+    }
+
+    private func saveCache() {
+        if let data = try? JSONEncoder().encode(apps) {
+            try? data.write(to: cacheURL, options: .atomic)
+        }
+    }
+
     func loadIfStale() async {
+        loadCacheIfNeeded()
         if let lastLoad, Date().timeIntervalSince(lastLoad) < 30 * 60,
            !apps.isEmpty { return }
         await load()
@@ -422,8 +446,13 @@ final class CatalogState: ObservableObject {
                 best[item.app.bundleID] = item
             }
         }
-        apps = Array(best.values)
-        sourceNames = names.sorted()
+        // Only replace what is on screen when the fetch produced
+        // something; a total network failure keeps the cache.
+        if !best.isEmpty {
+            apps = Array(best.values)
+            sourceNames = names.sorted()
+            saveCache()
+        }
         failedCount = failed
     }
 
