@@ -105,6 +105,37 @@ static void LCSourcesSetVCsAnim(id self, SEL _cmd, NSArray *vcs,
                             animated);
 }
 
+// Intercept selection itself: swap the stock Sources VC for
+// ours before the tab switch happens, so the native page
+// never gets a frame on screen.
+static void (*LCSourcesOrigSetSelectedVC)(id, SEL, UIViewController *);
+static void LCSourcesSetSelectedVC(id self, SEL _cmd,
+                                   UIViewController *vc) {
+    UITabBarController *tab = (UITabBarController *)self;
+    NSArray *filtered = LCSourcesFilterTabs(tab.viewControllers ?: @[]);
+    if (filtered != tab.viewControllers && LCSourcesOrigSetVCs) {
+        LCSourcesOrigSetVCs(self, @selector(setViewControllers:),
+                            filtered);
+    }
+    if (vc && vc != LCSourcesOverlayVC && LCSourcesOverlayVC &&
+        [filtered containsObject:LCSourcesOverlayVC] &&
+        ![filtered containsObject:vc]) {
+        vc = LCSourcesOverlayVC;
+    }
+    LCSourcesOrigSetSelectedVC(self, _cmd, vc);
+}
+static void (*LCSourcesOrigSetSelectedIndex)(id, SEL, NSUInteger);
+static void LCSourcesSetSelectedIndex(id self, SEL _cmd,
+                                      NSUInteger index) {
+    UITabBarController *tab = (UITabBarController *)self;
+    NSArray *filtered = LCSourcesFilterTabs(tab.viewControllers ?: @[]);
+    if (filtered != tab.viewControllers && LCSourcesOrigSetVCs) {
+        LCSourcesOrigSetVCs(self, @selector(setViewControllers:),
+                            filtered);
+    }
+    LCSourcesOrigSetSelectedIndex(self, _cmd, index);
+}
+
 static NSMutableSet *LCSourcesHookedClasses = nil;
 static void LCSourcesHookTabClass(Class cls) {
     if (!cls) return;
@@ -126,6 +157,24 @@ static void LCSourcesHookTabClass(Class cls) {
         LCSourcesOrigSetVCsAnim =
             (void *)method_getImplementation(m2);
         method_setImplementation(m2, (IMP)LCSourcesSetVCsAnim);
+    }
+    if (!LCSourcesOrigSetSelectedVC) {
+        Method m3 = class_getInstanceMethod(
+            cls, @selector(setSelectedViewController:));
+        if (m3) {
+            LCSourcesOrigSetSelectedVC =
+                (void *)method_getImplementation(m3);
+            method_setImplementation(m3, (IMP)LCSourcesSetSelectedVC);
+        }
+    }
+    if (!LCSourcesOrigSetSelectedIndex) {
+        Method m4 = class_getInstanceMethod(
+            cls, @selector(setSelectedIndex:));
+        if (m4) {
+            LCSourcesOrigSetSelectedIndex =
+                (void *)method_getImplementation(m4);
+            method_setImplementation(m4, (IMP)LCSourcesSetSelectedIndex);
+        }
     }
 }
 
