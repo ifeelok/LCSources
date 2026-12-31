@@ -145,15 +145,19 @@ static void LCSourcesViewWillAppear(id self, SEL _cmd, BOOL animated) {
         vc != LCSourcesOverlayVC;
     if (isStockSources) {
         vc.view.hidden = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            for (UIScene *scene in
-                     UIApplication.sharedApplication.connectedScenes) {
-                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                    LCSourcesScan(window.rootViewController);
-                }
+        // Replace synchronously, before anything is displayed,
+        // and make sure our page itself is never left hidden.
+        for (UIScene *scene in
+                 UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                LCSourcesScan(window.rootViewController);
             }
-        });
+        }
+        if (LCSourcesOverlayVC) {
+            LCSourcesOverlayVC.view.hidden = NO;
+        }
+        vc.view.hidden = NO;
     }
     LCSourcesOrigViewWillAppear(self, _cmd, animated);
 }
