@@ -50,31 +50,35 @@ static void LCSourcesConstructor(void) {
 // keeping ours (marked with accessibilityIdentifier LCSourcesTab).
 // The scan repeats because SwiftUI may rebuild the tab list.
 
+static BOOL LCSourcesIsOurs(UIViewController *vc) {
+    if ([vc.view.accessibilityIdentifier isEqualToString:@"LCSourcesTab"]) {
+        return YES;
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        if (LCSourcesIsOurs(child)) return YES;
+    }
+    return NO;
+}
+
 static void LCSourcesScan(UIViewController *vc) {
     if (!vc) return;
     if ([vc isKindOfClass:[UITabBarController class]]) {
         UITabBarController *tab = (UITabBarController *)vc;
+        NSArray *controllers = tab.viewControllers;
+        NSArray *items = tab.tabBar.items;
         NSMutableArray *kept = [NSMutableArray array];
         BOOL removed = NO;
-        for (UIViewController *child in tab.viewControllers) {
+        for (NSUInteger i = 0; i < controllers.count; i++) {
+            UIViewController *child = controllers[i];
             NSString *title = child.tabBarItem.title ?: @"";
+            if (title.length == 0 && i < items.count) {
+                title = ((UITabBarItem *)items[i]).title ?: @"";
+            }
             BOOL isStockSources =
                 [title isEqualToString:@"源"] ||
                 [title isEqualToString:@"Sources"] ||
                 [title isEqualToString:@"Source"];
-            BOOL isOurs = [child.view.accessibilityIdentifier
-                isEqualToString:@"LCSourcesTab"];
-            // Our tab may be wrapped; check descendants too.
-            if (!isOurs) {
-                for (UIViewController *sub in child.childViewControllers) {
-                    if ([sub.view.accessibilityIdentifier
-                            isEqualToString:@"LCSourcesTab"]) {
-                        isOurs = YES;
-                        break;
-                    }
-                }
-            }
-            if (isStockSources && !isOurs) {
+            if (isStockSources && !LCSourcesIsOurs(child)) {
                 removed = YES;
             } else {
                 [kept addObject:child];
@@ -100,8 +104,12 @@ static void LCSourcesStartHidingStockTab(void) {
             scheduledTimerWithTimeInterval:0.5
                                    repeats:YES
                                      block:^(NSTimer *t) {
-            for (UIWindow *window in UIApplication.sharedApplication.windows) {
-                LCSourcesScan(window.rootViewController);
+            for (UIScene *scene in
+                     UIApplication.sharedApplication.connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                    LCSourcesScan(window.rootViewController);
+                }
             }
         }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];

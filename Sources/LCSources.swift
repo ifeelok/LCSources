@@ -430,9 +430,18 @@ final class CatalogState: ObservableObject {
     // MARK: Source management (writes LC's own source list)
 
     @Published var sourceURLs: [URL] = []
+    @Published var sourceDisplayNames: [String: String] = [:]
 
     func refreshSourceURLs() {
         sourceURLs = LCDiscovery.sourceURLs()
+        Task {
+            for url in sourceURLs
+            where sourceDisplayNames[url.absoluteString] == nil {
+                if let (name, _) = try? await SourceFetcher.fetch(url) {
+                    sourceDisplayNames[url.absoluteString] = name
+                }
+            }
+        }
     }
 
     func addSource(_ text: String) async -> Bool {
@@ -913,7 +922,8 @@ struct ManageSourcesView: View {
                 Section("已添加的源（左滑删除）") {
                     ForEach(state.sourceURLs, id: \.absoluteString) { url in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(url.host ?? url.absoluteString)
+                            Text(state.sourceDisplayNames[url.absoluteString]
+                                 ?? url.host ?? url.absoluteString)
                                 .font(.body)
                             Text(url.absoluteString)
                                 .font(.footnote)
