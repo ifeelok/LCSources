@@ -567,6 +567,8 @@ final class CatalogState: ObservableObject {
     }
 }
 
+let lcSourcesVersion = "0.3.4"
+
 // MARK: - UI
 
 struct SourcesView: View {
@@ -718,7 +720,7 @@ struct SourcesView: View {
     }
 
     private var footer: some View {
-        Text("\(filtered.count) 个应用 · \(state.sourceNames.count) 个源"
+        Text("LCSources v\(lcSourcesVersion) · \(filtered.count) 个应用 · \(state.sourceNames.count) 个源"
              + (state.failedCount > 0
                 ? " · \(state.failedCount) 个源拉取失败" : ""))
             .font(.footnote)
