@@ -763,7 +763,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.4.0"
+let lcSourcesVersion = "0.4.1"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -861,6 +861,16 @@ struct SourcesView: View {
                         }
                         .onChange(of: query) { _ in visibleCount = 12 }
                         .onChange(of: selectedSource) { _ in visibleCount = 12 }
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 60)
+                                .onEnded { value in
+                                    let dx = value.translation.width
+                                    let dy = value.translation.height
+                                    guard abs(dx) > 80,
+                                          abs(dx) > abs(dy) * 2
+                                    else { return }
+                                    switchSource(forward: dx < 0)
+                                })
                     }
                     footer
                 }
@@ -868,15 +878,6 @@ struct SourcesView: View {
                 .padding(.bottom, 20)
             }
             .background(Color(.systemGroupedBackground))
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 60)
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard abs(dx) > 80, abs(dx) > abs(dy) * 2
-                        else { return }
-                        switchSource(forward: dx < 0)
-                    })
             .navigationTitle("源")
             .searchable(text: $query, prompt: "搜索应用")
             .toolbar {
