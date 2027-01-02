@@ -763,7 +763,7 @@ final class CatalogState: ObservableObject {
     }
 }
 
-let lcSourcesVersion = "0.4.2"
+let lcSourcesVersion = "0.4.3"
 
 @_silgen_name("LCSourcesOwnPath")
 func lcSourcesOwnPath() -> UnsafePointer<CChar>
@@ -1198,6 +1198,21 @@ struct DetailView: View {
                         }
                     }
                     .font(.subheadline)
+                    HStack(spacing: 20) {
+                        Button {
+                            UIPasteboard.general.string = item.app.bundleID
+                        } label: {
+                            Label("复制 Bundle ID", systemImage: "doc.on.doc")
+                        }
+                        if let sourceURL = item.sourceURL {
+                            Button {
+                                UIPasteboard.general.string = sourceURL
+                            } label: {
+                                Label("复制源链接", systemImage: "link")
+                            }
+                        }
+                    }
+                    .font(.subheadline)
                 }
                 .padding(20)
             }
@@ -1300,7 +1315,18 @@ struct ManageSourcesView: View {
                                             ? Color.green : Color.red)
                             }
                         }
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = url.absoluteString
+                            } label: {
+                                Label("复制源链接", systemImage: "doc.on.doc")
+                            }
+                        }
                         .swipeActions(edge: .leading) {
+                            Button("复制链接") {
+                                UIPasteboard.general.string = url.absoluteString
+                            }
+                            .tint(.blue)
                             Button("备注") {
                                 renameText =
                                     state.remarks[url.absoluteString] ?? ""
